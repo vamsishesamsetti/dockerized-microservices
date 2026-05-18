@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [auth, jobs, notifications]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - working-directory: services/${{ matrix.service }}
+        run: npm install --omit=dev
+
+  compose-up:
+    needs: lint-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & start stack
+        run: docker compose up --build -d
+      - name: Wait for gateway
+        run: |
+          for i in {1..30}; do
+            curl -sf http://localhost:8080/health && break
+            sleep 2
+          done
+      - name: Smoke test
+        run: |
+          curl -fs http://localhost:8080/health
+          curl -fs http://localhost:8080/api/auth/health
+          curl -fs http://localhost:8080/api/jobs/health
+          curl -fs http://localhost:8080/api/notifications/health
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
